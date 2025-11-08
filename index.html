@@ -1,0 +1,1041 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Socio-Táctico Play - Doble Equipo y 3D Avanzado</title>
+    <!-- Carga de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Configuración de Tailwind CSS -->
+    <script>
+        setTimeout(() => {
+            if (typeof tailwind !== 'undefined') {
+                tailwind.config = {
+                    theme: {
+                        extend: {
+                            colors: {
+                                'primary-blue': '#1e40af', // Blue-700
+                                'secondary-green': '#10b981', // Emerald-500
+                                'accent-yellow': '#f59e0b', // Amber-500
+                            }
+                        }
+                    }
+                };
+            } else {
+                console.warn("Error de configuración de Tailwind: el objeto global 'tailwind' no estaba disponible.");
+            }
+        }, 0); 
+    </script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap" rel="stylesheet">
+    <!-- Carga de Three.js para 3D -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- ESTILOS PERSONALIZADOS (AESTHETICS) -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            /* Fondo abstracto de fútbol: verde esmeralda con gradientes radiales sutiles */
+            background: radial-gradient(circle at 10% 20%, rgba(39,114,83,0.3) 0%, rgba(46,139,87,0.15) 35%, rgba(240,244,248,1) 90%);
+            background-color: #f0f4f8; /* Base de color claro */
+        }
+        #app-container {
+            /* Base blanca semi-transparente para el contenido */
+            background-color: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(5px);
+        }
+        .canvas-container {
+            width: 100%;
+            height: 400px; 
+            border-radius: 0.75rem;
+            overflow: hidden;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.2); 
+            background-color: #38a169; /* Fondo de campo verde */
+        }
+        .player-label {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 3px 6px; 
+            border-radius: 6px;
+            font-size: 11px; 
+            pointer-events: none; 
+            transform: translate(-50%, -100%);
+            z-index: 10;
+            font-weight: 600;
+        }
+        .tab-button.active {
+            border-bottom: 3px solid;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex justify-center items-start">
+
+    <!-- Contenedor Principal de la App -->
+    <div id="app-container" class="w-full max-w-5xl shadow-2xl rounded-xl p-6 sm:p-10 transition-all duration-300">
+
+        <!-- Encabezado Fijo -->
+        <header class="text-center mb-8">
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-primary-blue leading-tight">
+                ⚽ SIMULADOR SOCIO-TÁCTICO AVANZADO 🧠
+            </h1>
+            <p class="text-gray-700 text-lg mt-2 font-medium">Fusión Metodológica: Global y Cooperativo</p>
+        </header>
+
+        <!-- Contenedor Dinámico de Módulos -->
+        <div id="module-view">
+            <!-- Contenido dinámico inyectado por JS -->
+        </div>
+        
+    </div>
+
+    <!-- MAIN JAVASCRIPT -->
+    <script type="module">
+        // --- Configuraciones Obligatorias de Firebase y AI ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        const apiKey = ""; 
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        // --- Estado de la Aplicación ---
+        let currentView = 'home';
+        
+        // Colores de equipo (Ahora mutables para el Módulo 3)
+        let TEAM_COLORS = {
+            A: { hex: "#EF4444", name: "ROJO FURIA" }, // Red-500
+            B: { hex: "#3B82F6", name: "AZUL MURO" }  // Blue-500
+        };
+
+        // Tareas definidas (Se mantienen en la lógica pero no se muestran en el Home)
+        const tasks = [
+            { tactic: "Salida de Presión y Rotación", rule: "Se prohíbe pasar al compañero más cercano. ¡Obligados a buscar líneas largas!" },
+            { tactic: "Amplitud Ofensiva (Uso de Bandas)", rule: "El gol solo cuenta si los dos últimos pases vinieron de los jugadores de banda." }
+        ]; 
+        
+        // Roster de Jugadores con Asignación de Equipo ('A' o 'B')
+        let roster = [
+            { id: 1, name: "Lucas", number: 10, team: 'A', role: "Ataque", pos: { x: 10, y: 5 } },
+            { id: 2, name: "María", number: 5, team: 'A', role: "Medio", pos: { x: -5, y: -10 } },
+            { id: 3, name: "Carlos", number: 3, team: 'B', role: "Defensa", pos: { x: -15, y: 10 } },
+            { id: 4, name: "Ana", number: 7, team: 'B', role: "Ataque", pos: { x: 10, y: -15 } }
+        ];
+
+        // Estado del Simulador Táctico
+        const initialRosterPositions = roster.map(p => ({ id: p.id, pos: { x: p.pos.x, y: p.pos.y }, team: p.team }));
+        let simulationHistory = [];
+        let ballPosition = { x: 0, y: 0 };
+        let lastAction = null; 
+        let currentCameraView = 'perspective'; // 'superior', 'lateral', 'frontal', 'perspective'
+
+        // --- Variables 3D (Globales para la Simulación) ---
+        let scene, camera, renderer, players3D = {}, ball3D;
+        let isAnimating = false;
+
+        // --- Referencias DOM ---
+        const moduleView = document.getElementById('module-view');
+
+        // --- Utilidades de IA (Retry Mechanism) ---
+        const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+        async function fetchWithRetry(url, options, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.status === 429) {
+                        const backoffTime = Math.pow(2, i) * 1000;
+                        await delay(backoffTime);
+                        continue;
+                    }
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response.json();
+                } catch (error) {
+                    if (i === maxRetries - 1) throw error;
+                    const backoffTime = Math.pow(2, i) * 1000;
+                    await delay(backoffTime);
+                }
+            }
+        }
+
+        // --- Funciones de Renderizado Principal (Home) ---
+        function renderHome() { 
+            currentView = 'home';
+            moduleView.innerHTML = `
+                <div class="space-y-10">
+                    <p class="text-gray-900 text-center text-md sm:text-lg font-bold leading-relaxed">
+                        SELECCIONA UN MÓDULO PARA INICIAR LA SESIÓN DE ANÁLISIS SOCIO-TÁCTICO AVANZADO.
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 pt-4">
+                        
+                        <!-- Tarjeta 1: Diseña tu Regla 'C' -->
+                        <div class="p-0 rounded-xl shadow-2xl transition duration-300 transform hover:scale-[1.03] bg-primary-blue/80">
+                            <button onclick="renderDesigner()" class="w-full h-full p-6 text-white uppercase text-xl font-extrabold flex flex-col items-center justify-center text-center tracking-wide">
+                                <span class="text-3xl mb-2">🛠️</span> 
+                                <span class="block">MÓDULO 1:</span>
+                                <span class="block">DISEÑADOR DE REGLA 'C'</span>
+                            </button>
+                        </div>
+
+                        <!-- Tarjeta 2: Barómetro de Cohesión -->
+                        <div class="p-0 rounded-xl shadow-2xl transition duration-300 transform hover:scale-[1.03] bg-secondary-green/80">
+                            <button onclick="renderCohesionMeter()" class="w-full h-full p-6 text-white uppercase text-xl font-extrabold flex flex-col items-center justify-center text-center tracking-wide">
+                                <span class="text-3xl mb-2">📊</span>
+                                <span class="block">MÓDULO 2:</span>
+                                <span class="block">BARÓMETRO DE COHESIÓN</span>
+                            </button>
+                        </div>
+
+                        <!-- Tarjeta 3: Diseño de Uniformes -->
+                        <div class="p-0 rounded-xl shadow-2xl transition duration-300 transform hover:scale-[1.03] bg-accent-yellow/80">
+                            <button onclick="renderUniformDesigner()" class="w-full h-full p-6 text-gray-800 uppercase text-xl font-extrabold flex flex-col items-center justify-center text-center tracking-wide">
+                                <span class="text-3xl mb-2">👕</span> 
+                                <span class="block">MÓDULO 3:</span>
+                                <span class="block">DISEÑO DE UNIFORMES</span>
+                            </button>
+                        </div>
+                        
+                        <!-- Tarjeta 4: Simulador Táctico (3D) -->
+                        <div class="p-0 rounded-xl shadow-2xl transition duration-300 transform hover:scale-[1.03] bg-red-600/80">
+                            <button onclick="renderTacticalSimulator()" class="w-full h-full p-6 text-white uppercase text-xl font-extrabold flex flex-col items-center justify-center text-center tracking-wide">
+                                <span class="text-3xl mb-2">🧠</span>
+                                <span class="block">MÓDULO 4:</span>
+                                <span class="block">SIMULADOR TÁCTICO 3D</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- Funciones de Módulo 3 (Diseñador de Uniformes) ---
+
+        /** Actualiza los colores en el estado global y, si es necesario, en la escena 3D. */
+        function updateTeamColor(teamId, hexValue, nameId, swatchId) {
+            TEAM_COLORS[teamId].hex = hexValue;
+            // Usar el valor HEX como nombre ya que no tenemos un servicio de nombres de color
+            TEAM_COLORS[teamId].name = hexValue.toUpperCase(); 
+            
+            const nameEl = document.getElementById(nameId);
+            const swatchEl = document.getElementById(swatchId);
+
+            if (nameEl) nameEl.textContent = hexValue.toUpperCase();
+            if (swatchEl) swatchEl.style.backgroundColor = hexValue;
+
+            // Actualizar la escena 3D en tiempo real si está activa
+            if (currentView === 'simulator' && players3D) {
+                roster.filter(p => p.team === teamId).forEach(player => {
+                    if (players3D[player.id]) {
+                        players3D[player.id].material.color.set(hexValue);
+                    }
+                });
+                if(renderer) renderer.render(scene, camera);
+            }
+        }
+
+        /** Confirma la selección de uniformes y regresa al Home. */
+        function applyUniforms() {
+            renderHome();
+        }
+
+        /** Renderiza el Módulo 3: Diseñador de Uniformes. */
+        function renderUniformDesigner() {
+            currentView = 'uniform_designer';
+            moduleView.innerHTML = `
+                <div class="bg-white p-6 rounded-xl shadow-lg border border-accent-yellow/20">
+                    <h2 class="text-2xl font-bold text-accent-yellow mb-6 uppercase">👕 MÓDULO 3: DISEÑADOR DE UNIFORMES</h2>
+                    <p class="mb-8 text-gray-700">SELECCIONA EL COLOR PRIMARIO DE LOS UNIFORMES PARA EL EQUIPO A (LOCAL) Y EL EQUIPO B (VISITANTE).</p>
+
+                    <div class="grid md:grid-cols-2 gap-8">
+                        
+                        <!-- Equipo A Selector -->
+                        <div class="p-4 rounded-xl shadow-inner bg-red-100 border border-red-300">
+                            <h3 class="text-xl font-bold text-red-600 mb-4 uppercase flex items-center">
+                                EQUIPO A - LOCAL <span id="teamAColorSwatch" class="w-6 h-6 rounded-full ml-3 border-2 border-gray-800" style="background-color: ${TEAM_COLORS.A.hex};"></span>
+                            </h3>
+                            <input type="color" id="colorA" value="${TEAM_COLORS.A.hex}" 
+                                oninput="updateTeamColor('A', this.value, 'teamAColorName', 'teamAColorSwatch')" 
+                                class="w-full h-12 cursor-pointer rounded-lg border-2 border-gray-400 p-1">
+                            <p class="mt-3 text-sm font-semibold text-gray-700 uppercase">COLOR: <span id="teamAColorName">${TEAM_COLORS.A.name}</span></p>
+                        </div>
+
+                        <!-- Equipo B Selector -->
+                        <div class="p-4 rounded-xl shadow-inner bg-blue-100 border border-blue-300">
+                            <h3 class="text-xl font-bold text-blue-600 mb-4 uppercase flex items-center">
+                                EQUIPO B - VISITANTE <span id="teamBColorSwatch" class="w-6 h-6 rounded-full ml-3 border-2 border-gray-800" style="background-color: ${TEAM_COLORS.B.hex};"></span>
+                            </h3>
+                            <input type="color" id="colorB" value="${TEAM_COLORS.B.hex}" 
+                                oninput="updateTeamColor('B', this.value, 'teamBColorName', 'teamBColorSwatch')" 
+                                class="w-full h-12 cursor-pointer rounded-lg border-2 border-gray-400 p-1">
+                            <p class="mt-3 text-sm font-semibold text-gray-700 uppercase">COLOR: <span id="teamBColorName">${TEAM_COLORS.B.name}</span></p>
+                        </div>
+                    </div>
+                    
+                    <button onclick="applyUniforms()" class="mt-8 w-full bg-accent-yellow text-gray-800 font-extrabold py-3 rounded-lg shadow-md hover:bg-accent-yellow/90 transition duration-200 uppercase">
+                        APLICAR COLORES Y VOLVER A MÓDULOS
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- Funciones de Módulo 4 (Simulador Táctico 3D) ---
+
+        /** Dibuja un campo de fútbol más realista. */
+        function drawSoccerField() {
+            // Líneas blancas y material base
+            const lineMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 });
+            const whiteMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+            
+            // Dimensiones del campo (60x40)
+            const fieldWidth = 60;
+            const fieldHeight = 40;
+            const halfW = fieldWidth / 2;
+            const halfH = fieldHeight / 2;
+            const lineY = 0.02; // Pequeña elevación para que las líneas sean visibles
+
+            // 1. Líneas de Borde y Centro
+            const boundaryPoints = [
+                new THREE.Vector3(-halfW, lineY, -halfH), new THREE.Vector3(halfW, lineY, -halfH),
+                new THREE.Vector3(halfW, lineY, -halfH), new THREE.Vector3(halfW, lineY, halfH),
+                new THREE.Vector3(halfW, lineY, halfH), new THREE.Vector3(-halfW, lineY, halfH),
+                new THREE.Vector3(-halfW, lineY, halfH), new THREE.Vector3(-halfW, lineY, -halfH),
+            ];
+            scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(boundaryPoints), lineMaterial));
+            
+            // Línea central
+            const centerPoints = [new THREE.Vector3(0, lineY, -halfH), new THREE.Vector3(0, lineY, halfH)];
+            scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(centerPoints), lineMaterial));
+
+            // Círculo central (simplificado con geometría de anillo)
+            const circleGeometry = new THREE.RingGeometry(5, 5.1, 32); 
+            const circleMesh = new THREE.Mesh(circleGeometry, whiteMaterial);
+            circleMesh.rotation.x = Math.PI / 2;
+            circleMesh.position.y = lineY;
+            scene.add(circleMesh);
+            
+            // 2. Áreas de Meta (Porterías y Área Grande)
+            // Área de Meta Derecha (Equipo A ataca hacia X=30)
+            const areaPointsR = [
+                new THREE.Vector3(halfW, lineY, -10), new THREE.Vector3(halfW - 10, lineY, -10), // Línea superior área
+                new THREE.Vector3(halfW - 10, lineY, -10), new THREE.Vector3(halfW - 10, lineY, 10),
+                new THREE.Vector3(halfW - 10, lineY, 10), new THREE.Vector3(halfW, lineY, 10), // Línea inferior área
+            ];
+            scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(areaPointsR), lineMaterial));
+            
+            // Área de Meta Izquierda (Equipo B ataca hacia X=-30)
+            const areaPointsL = [
+                new THREE.Vector3(-halfW, lineY, -10), new THREE.Vector3(-halfW + 10, lineY, -10),
+                new THREE.Vector3(-halfW + 10, lineY, -10), new THREE.Vector3(-halfW + 10, lineY, 10),
+                new THREE.Vector3(-halfW + 10, lineY, 10), new THREE.Vector3(-halfW, lineY, 10),
+            ];
+            scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(areaPointsL), lineMaterial));
+
+            // 3. Porterías (Cajas)
+            const goalGeometry = new THREE.BoxGeometry(1, 4, 10); // Profundidad, Altura, Ancho
+            const goalMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, opacity: 0.6, transparent: true });
+
+            // Portería Derecha
+            const goalR = new THREE.Mesh(goalGeometry, goalMaterial);
+            goalR.position.set(halfW - 0.5, 2, 0); // En la línea de fondo
+            scene.add(goalR);
+            
+            // Portería Izquierda
+            const goalL = new THREE.Mesh(goalGeometry, goalMaterial);
+            goalL.position.set(-halfW + 0.5, 2, 0); 
+            scene.add(goalL);
+        }
+
+        /** Configura las diferentes vistas de cámara. */
+        function setupCamera(view) {
+            const container = document.getElementById('simulator3DContainer');
+            if (!container) return;
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            
+            // Limpiar cámara anterior si existe, o crear una nueva
+            if (camera) scene.remove(camera);
+
+            let newCamera;
+            currentCameraView = view;
+            const aspectRatio = width / height;
+            
+            switch(view) {
+                case 'superior':
+                    // Vista de Pizarra (Ortográfica)
+                    newCamera = new THREE.OrthographicCamera(width / -8, width / 8, height / 8, height / -8, 1, 1000);
+                    newCamera.position.set(0, 50, 0);
+                    newCamera.rotation.x = -Math.PI / 2;
+                    break;
+                case 'lateral':
+                    // Vista desde la Banda Derecha (Perspectiva)
+                    newCamera = new THREE.PerspectiveCamera(60, aspectRatio, 0.1, 1000);
+                    newCamera.position.set(40, 15, 0); // Posición lateral
+                    newCamera.lookAt(new THREE.Vector3(0, 0, 0));
+                    break;
+                case 'frontal':
+                    // Vista Tras Portería Izquierda (Perspectiva)
+                    newCamera = new THREE.PerspectiveCamera(60, aspectRatio, 0.1, 1000);
+                    newCamera.position.set(-60, 15, 0); // Detrás de la portería
+                    newCamera.lookAt(new THREE.Vector3(0, 0, 0));
+                    break;
+                case 'perspective':
+                default:
+                    // Vista 3D (Perspectiva Inclinada)
+                    newCamera = new THREE.PerspectiveCamera(60, aspectRatio, 0.1, 1000);
+                    newCamera.position.set(30, 30, 40);
+                    newCamera.lookAt(new THREE.Vector3(0, 0, 0));
+                    break;
+            }
+
+            camera = newCamera;
+            scene.add(camera);
+            
+            if (renderer) renderer.render(scene, camera);
+        }
+
+        /** Inicializa la escena 3D del simulador. */
+        function initSimulator3D() {
+            const container = document.getElementById('simulator3DContainer');
+            if (!container) return;
+
+            // Limpiar renderers anteriores
+            if (renderer) {
+                renderer.dispose();
+                cancelAnimationFrame(renderer.animationFrameId);
+            }
+
+            scene = new THREE.Scene();
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setClearColor(0x38a169); // Verde Tailwind 600
+            container.appendChild(renderer.domElement);
+            
+            // Inicializar la cámara por defecto
+            setupCamera(currentCameraView);
+
+            // Re-inicializar objetos 3D y dibujar campo
+            players3D = {};
+            drawSoccerField();
+            
+            // 1. Jugadores (Cilindros)
+            roster.forEach(player => {
+                // USA LOS COLORES GLOBALES ACTUALIZADOS
+                const teamColor = TEAM_COLORS[player.team].hex;
+                const color = new THREE.Color(teamColor);
+                const geometry = new THREE.CylinderGeometry(0.5, 0.5, 2, 8); 
+                const material = new THREE.MeshPhongMaterial({ color: color });
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                mesh.position.set(player.pos.x, 1, player.pos.y); 
+                mesh.userData = { id: player.id, name: player.name, isPlayer: true }; 
+                scene.add(mesh);
+                players3D[player.id] = mesh;
+            });
+            
+            // 2. Balón (Esfera)
+            const ballGeometry = new THREE.SphereGeometry(0.3, 16, 16);
+            const ballMaterial = new THREE.MeshPhongMaterial({ color: 0xffffff }); 
+            ball3D = new THREE.Mesh(ballGeometry, ballMaterial);
+            ball3D.position.set(ballPosition.x, 0.3, ballPosition.y); 
+            ball3D.userData = { isBall: true };
+            scene.add(ball3D);
+            
+            // 3. Luces
+            scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 2);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+            
+            // 4. Animación
+            isAnimating = true;
+            animateSimulator();
+            
+            // 5. Cargar etiquetas DOM y estado inicial
+            updatePlayerLabels();
+            updateSimulationStatusUI('Esperando la primera acción...', 'neutral');
+        }
+
+        /** Bucle de animación para el simulador. */
+        function animateSimulator() {
+            if (!isAnimating) return;
+            renderer.animationFrameId = requestAnimationFrame(animateSimulator);
+            renderer.render(scene, camera);
+            updatePlayerLabels(); 
+        }
+
+        function updatePlayerLabels() {
+            const container = document.getElementById('simulator3DContainer');
+            if (!container || !camera) return;
+
+            container.querySelectorAll('.player-label').forEach(label => label.remove());
+
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            // Solo usar PerspectiveCamera o OrthographicCamera para el método project
+            if (!(camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera)) return;
+
+            Object.values(players3D).forEach(mesh => {
+                const vector = new THREE.Vector3();
+                vector.setFromMatrixPosition(mesh.matrixWorld);
+                vector.project(camera);
+
+                const x = (vector.x * 0.5 + 0.5) * width;
+                const y = (vector.y * -0.5 + 0.5) * height;
+
+                const label = document.createElement('div');
+                label.className = 'player-label';
+                label.textContent = mesh.userData.name;
+                label.style.left = `${x}px`;
+                label.style.top = `${y - 15}px`; 
+                container.appendChild(label);
+            });
+        }
+
+        function getHistoryLogHTML() {
+            if (simulationHistory.length === 0) {
+                return '<p class="text-gray-500 italic">No hay acciones registradas.</p>';
+            }
+            return simulationHistory.map((action, index) => {
+                const isCompliant = action.compliance;
+                const statusClass = isCompliant ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700';
+                const statusText = isCompliant ? 'OK' : 'FALLA';
+                
+                return `
+                    <div class="p-2 rounded-md border-b last:border-b-0 flex justify-between items-center ${isCompliant ? '' : 'border-red-300'}">
+                        <span class="font-bold text-xs text-gray-800">${index + 1}.</span> 
+                        <div class="truncate ml-2 flex-1">
+                            <span class="font-semibold text-sm">${action.player.name}</span> 
+                            <span class="text-xs text-gray-500">(${action.type})</span>
+                        </div>
+                        <span class="text-xs font-medium py-1 px-2 rounded-full ${statusClass}">${statusText}</span>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateSimulationStatusUI(message, type) {
+            const statusDisplay = document.getElementById('simulationStatus');
+            const historyLog = document.getElementById('actionHistoryLog');
+            const replayButton = document.getElementById('replayButton');
+
+            if (statusDisplay) {
+                statusDisplay.innerHTML = message;
+                statusDisplay.className = `text-center font-bold text-lg mt-4 transition-colors duration-300 `;
+                
+                if (type === 'success') {
+                    statusDisplay.classList.add('text-secondary-green');
+                } else if (type === 'error') {
+                    statusDisplay.classList.add('text-red-500');
+                } else {
+                    statusDisplay.classList.add('text-gray-700');
+                }
+            }
+            
+            if (historyLog) {
+                historyLog.innerHTML = getHistoryLogHTML();
+                historyLog.scrollTop = historyLog.scrollHeight; 
+            }
+
+            if (replayButton) {
+                const count = simulationHistory.length;
+                replayButton.innerHTML = `▶️ REPETIR ACCIONES (${count})`;
+                replayButton.disabled = count === 0;
+                replayButton.classList.toggle('opacity-50', count === 0);
+            }
+        }
+
+        async function performAction(playerId, actionType, targetX, targetY) {
+            const selectedPlayer = roster.find(p => p.id === playerId);
+
+            if (!selectedPlayer) {
+                updateSimulationStatusUI(`❌ ERROR: JUGADOR CON ID ${playerId} NO ENCONTRADO.`, 'error');
+                return;
+            }
+
+            const playerMesh = players3D[playerId];
+            const ballIsControlled = ['conduccion', 'regate', 'finalizar', 'tocar'].includes(actionType);
+            
+            const oldPos = { x: selectedPlayer.pos.x, y: selectedPlayer.pos.y };
+
+            // Asegurar que las coordenadas estén dentro del campo 60x40 (-30 a 30 en X, -20 a 20 en Y)
+            selectedPlayer.pos.x = Math.max(-30, Math.min(30, targetX));
+            selectedPlayer.pos.y = Math.max(-20, Math.min(20, targetY));
+            
+            // Animación 3D simple: Mover el jugador
+            playerMesh.position.set(selectedPlayer.pos.x, 1, selectedPlayer.pos.y);
+
+            // Actualizar el balón si corresponde
+            if (ballIsControlled) {
+                ballPosition.x = selectedPlayer.pos.x;
+                ballPosition.y = selectedPlayer.pos.y;
+                ball3D.position.set(selectedPlayer.pos.x, 0.3, selectedPlayer.pos.y);
+            }
+
+            // Registro de acción
+            lastAction = { type: actionType, player: selectedPlayer, oldPos: oldPos, newPos: selectedPlayer.pos };
+            const complianceResult = checkRuleCompliance(lastAction);
+            
+            simulationHistory.push({
+                timestamp: Date.now(), 
+                type: actionType, 
+                player: { id: selectedPlayer.id, name: selectedPlayer.name, team: selectedPlayer.team },
+                oldPos: oldPos, 
+                newPos: selectedPlayer.pos,
+                compliance: complianceResult.isCompliant,
+                message: complianceResult.message
+            });
+
+            // Feedback en la UI
+            const statusType = complianceResult.isCompliant ? 'success' : 'error';
+            updateSimulationStatusUI(`✅ EQUIPO ${selectedPlayer.team} - ${selectedPlayer.name} REALIZÓ ${actionType.toUpperCase()}. ${complianceResult.message}`, statusType);
+        }
+
+        function checkRuleCompliance(action) {
+            // Ejemplo de chequeo 1: Amplitud Ofensiva (Regla 2 del inicio)
+            const rule2 = tasks.find(t => t.tactic.includes('Amplitud'));
+            
+            if (rule2 && action.type === 'finalizar' && action.player.team === 'A') { // Solo aplica a Equipo A
+                const targetY = action.newPos.y;
+                if (Math.abs(targetY) < 15) { 
+                    return { isCompliant: false, message: "REGLA 'C': ¡FALTA AMPLITUD! LA FINALIZACIÓN DEBE SER PRECEDIDA POR UNA ACCIÓN DE BANDA." };
+                }
+            }
+            
+            // Ejemplo de chequeo 2: Prohibido pase corto (Regla 1 del inicio)
+            if (action.type === 'tocar') {
+                 const dx = action.newPos.x - action.oldPos.x;
+                 const dy = action.newPos.y - action.oldPos.y;
+                 const distance = Math.sqrt(dx * dx + dy * dy);
+
+                 if (distance < 5) {
+                    return { isCompliant: false, message: "REGLA 'C' 1: ¡PASE DEMASIADO CORTO! BUSCA LÍNEAS LARGAS (MÍN. 5 UNIDADES)." };
+                 }
+            }
+
+            return { isCompliant: true, message: "ACCIÓN VÁLIDA SEGÚN LAS CONSIGNAS." };
+        }
+
+        async function parseVoiceCommand(commandText) {
+            const availableActions = ['move', 'conduccion', 'regate', 'tocar', 'finalizar'];
+            const rosterNames = roster.map(p => `${p.name} (Equipo ${p.team})`).join(', ');
+            
+            const systemPrompt = `Eres un asistente táctico. Analiza el comando de voz en español y extrae el jugador, la acción y las coordenadas de destino. 
+                                Jugadores disponibles: ${rosterNames}. 
+                                Acciones válidas (devuelve en minúsculas): ${availableActions.join(', ')}. 
+                                Las coordenadas X deben estar entre -30 y 30, y las Y entre -20 y 20 (Tamaño del campo 60x40).
+                                Si el jugador no se menciona, usa el jugador seleccionado actualmente.`;
+
+            const userQuery = `Comando: "${commandText}"`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            playerAlias: { type: "STRING", description: "El nombre del jugador detectado (Ej: 'Lucas', 'Carlos')." },
+                            action: { type: "STRING", description: "La acción táctica válida detectada (Ej: 'conduccion', 'tocar')." },
+                            x: { type: "NUMBER", description: "Coordenada X (Lateral) del destino, entre -30 y 30. Redondea a número entero." },
+                            y: { type: "NUMBER", description: "Coordenada Y (Profundo) del destino, entre -20 y 20. Redondea a número entero." }
+                        },
+                        required: ["playerAlias", "action", "x", "y"]
+                    }
+                }
+            };
+
+            try {
+                const response = await fetchWithRetry(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const resultText = response.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (!resultText) throw new Error("Respuesta de IA vacía.");
+
+                return JSON.parse(resultText);
+
+            } catch (error) {
+                console.error("Error al analizar el comando de voz con IA:", error);
+                updateSimulationStatusUI('❌ ERROR: FALLÓ EL ANÁLISIS DEL COMANDO. INTENTA CON UNA FRASE MÁS CLARA.', 'error');
+                return null;
+            }
+        }
+
+        async function startTacticalVoiceCommand() {
+            const commandInput = document.getElementById('voiceCommandInput');
+            const executeButton = document.getElementById('executeVoiceButton');
+            
+            const commandText = commandInput.value.trim();
+            
+            if (!commandText) {
+                updateSimulationStatusUI('❌ POR FAVOR, INGRESA UN COMANDO DE VOZ (O TEXTO).', 'error');
+                return;
+            }
+
+            executeButton.disabled = true;
+            executeButton.innerHTML = '🧠 ANALIZANDO COMANDO...';
+            updateSimulationStatusUI('ANALIZANDO INSTRUCCIÓN TÁCTICA...', 'neutral');
+
+            const parsed = await parseVoiceCommand(commandText);
+
+            if (parsed) {
+                // Encontrar el ID del jugador basándose en el alias
+                const player = roster.find(p => p.name.toLowerCase() === parsed.playerAlias.toLowerCase());
+                
+                if (player) {
+                    await performAction(
+                        player.id, 
+                        parsed.action.toLowerCase(), 
+                        Math.round(parsed.x), 
+                        Math.round(parsed.y)
+                    );
+                } else {
+                    updateSimulationStatusUI(`❌ ERROR: JUGADOR '${parsed.playerAlias.toUpperCase()}' NO ENCONTRADO EN LA PLANTILLA.`, 'error');
+                }
+
+                commandInput.value = '';
+            }
+            
+            executeButton.disabled = false;
+            executeButton.innerHTML = '🎙️ EJECUTAR COMANDO TÁCTICO POR VOZ';
+        }
+
+        /** Reinicia la simulación a su estado inicial. */
+        function resetSimulation() {
+            simulationHistory = [];
+            ballPosition = { x: 0, y: 0 };
+            lastAction = null;
+
+            // Resetear las posiciones del modelo de datos
+            roster.forEach(player => {
+                const initial = initialRosterPositions.find(p => p.id === player.id);
+                if (initial) {
+                    player.pos.x = initial.pos.x;
+                    player.pos.y = initial.pos.y;
+                }
+            });
+            
+            // Resetear las mallas 3D
+            if (Object.keys(players3D).length > 0) {
+                roster.forEach(player => {
+                    if (players3D[player.id]) {
+                        players3D[player.id].position.set(player.pos.x, 1, player.pos.y);
+                    }
+                });
+                if (ball3D) {
+                    ball3D.position.set(ballPosition.x, 0.3, ballPosition.y);
+                }
+            }
+            
+            updateSimulationStatusUI('SIMULACIÓN REINICIADA. LISTO PARA NUEVAS INSTRUCCIONES.', 'neutral');
+            updateSimulationStatusUI('ESPERANDO LA PRIMERA ACCIÓN...', 'neutral'); 
+            console.log("Simulación reiniciada.");
+            // Re-inicializar la escena para asegurar que los colores se apliquen correctamente
+            initSimulator3D(); 
+        }
+
+        /** Repite todas las acciones registradas paso a paso. */
+        async function replayActions() {
+            if (simulationHistory.length === 0) return;
+
+            const historyToReplay = JSON.parse(JSON.stringify(simulationHistory)); 
+            
+            // 1. Resetear el estado visual y lógico al inicio
+            simulationHistory = []; 
+            resetSimulation(); 
+            simulationHistory = historyToReplay; // Restaurar historial para el log
+
+            const statusDisplay = document.getElementById('simulationStatus');
+            const replayButton = document.getElementById('replayButton');
+            
+            if (!statusDisplay || !replayButton) return;
+
+            replayButton.disabled = true;
+            replayButton.classList.add('animate-pulse', 'bg-blue-800');
+            
+            updateSimulationStatusUI('▶️ REPRODUCCIÓN EN CURSO. OBSERVA EL CAMPO 3D...', 'neutral');
+            
+            for (let i = 0; i < historyToReplay.length; i++) {
+                const action = historyToReplay[i];
+                const playerToUpdate = roster.find(p => p.id === action.player.id);
+                
+                if (playerToUpdate && players3D[playerToUpdate.id]) {
+                    
+                    const messageType = action.compliance ? 'ÉXITO' : 'INCUMPLIMIENTO';
+                    statusDisplay.innerHTML = `
+                        <span class="text-primary-blue font-extrabold">PASO ${i + 1}/${historyToReplay.length}:</span> 
+                        <span class="font-bold">E${playerToUpdate.team} - ${playerToUpdate.name.toUpperCase()}</span> REALIZA <span class="font-bold">${action.type.toUpperCase()}</span>. 
+                        RESULTADO: ${messageType}.
+                    `;
+                    
+                    // Actualizar el modelo de estado y la malla 3D
+                    playerToUpdate.pos.x = action.newPos.x;
+                    playerToUpdate.pos.y = action.newPos.y;
+
+                    const playerMesh = players3D[playerToUpdate.id];
+                    playerMesh.position.set(action.newPos.x, 1, action.newPos.y);
+                    
+                    const ballIsControlled = ['conduccion', 'regate', 'finalizar', 'tocar'].includes(action.type);
+                    if (ballIsControlled && ball3D) {
+                        ball3D.position.set(action.newPos.x, 0.3, action.newPos.y);
+                        ballPosition.x = action.newPos.x;
+                        ballPosition.y = action.newPos.y;
+                    }
+                    
+                    updatePlayerLabels();
+                    await delay(700); // Pausa para visualización
+                }
+            }
+            
+            // Limpieza final
+            const finalAction = historyToReplay[historyToReplay.length - 1];
+            updateSimulationStatusUI('✅ REPRODUCCIÓN COMPLETA. LA SIMULACIÓN CONTINÚA DESDE ESTA POSICIÓN.', 'success');
+            
+            replayButton.disabled = false;
+            replayButton.classList.remove('animate-pulse', 'bg-blue-800');
+            // Mostrar el resultado de la última acción registrada
+            updateSimulationStatusUI(finalAction.message, finalAction.compliance ? 'success' : 'error'); 
+        }
+
+        /** Renderiza el Módulo 4: Simulador Táctico. */
+        function renderTacticalSimulator() {
+            currentView = 'simulator';
+
+            moduleView.innerHTML = `
+                <div class="bg-white p-6 rounded-xl shadow-2xl border border-red-500/20">
+                    <h2 class="text-2xl font-bold text-red-500 mb-6 uppercase">🧠 MÓDULO 4: SIMULADOR TÁCTICO 3D (EQUIPOS A vs B)</h2>
+                    <p class="mb-4 text-gray-700">COMANDOS DE EJEMPLO: "LUCAS (EQUIPO A) TOCA A MARÍA A X=5, Y=0", "CARLOS (EQUIPO B) CONDUCE AL PUNTO X=-20, Y=-5".</p>
+
+                    <!-- Vistas de Cámara y Contenedor 3D -->
+                    <div class="mb-4 flex flex-wrap gap-2 justify-center">
+                        <button onclick="setCameraView('superior')" class="bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-lg hover:bg-gray-400 text-sm transition duration-200 uppercase">
+                            VISTA SUPERIOR
+                        </button>
+                        <button onclick="setCameraView('perspective')" class="bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-lg hover:bg-gray-400 text-sm transition duration-200 uppercase">
+                            VISTA 3D
+                        </button>
+                        <button onclick="setCameraView('lateral')" class="bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-lg hover:bg-gray-400 text-sm transition duration-200 uppercase">
+                            VISTA LATERAL
+                        </button>
+                        <button onclick="setCameraView('frontal')" class="bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-lg hover:bg-gray-400 text-sm transition duration-200 uppercase">
+                            VISTA FRONTAL
+                        </button>
+                    </div>
+
+                    <div id="simulator3DContainer" class="canvas-container mb-6">
+                        <!-- El canvas 3D se inyecta aquí -->
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+                        <!-- Columna 1 & 2: Controles de Simulación por Voz/Texto -->
+                        <div class="md:col-span-2 p-4 bg-gray-100 rounded-lg shadow-inner">
+                            <h3 class="text-xl font-bold text-gray-800 mb-4 uppercase">CONTROL POR COMANDO TÁCTICO</h3>
+                            
+                            <div class="mb-4">
+                                <label for="voiceCommandInput" class="block text-sm font-medium text-gray-700">COMANDO TÁCTICO:</label>
+                                <input type="text" id="voiceCommandInput" placeholder="Ej: 'Lucas toca a María al punto X=0, Y=15'" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm p-3 border focus:ring-red-500 focus:border-red-500">
+                            </div>
+
+                            <button id="executeVoiceButton" onclick="startTacticalVoiceCommand()" class="mt-2 w-full bg-red-500 text-white font-semibold py-3 rounded-lg shadow-md hover:bg-red-600 transition duration-200 flex items-center justify-center uppercase">
+                                🎙️ EJECUTAR COMANDO TÁCTICO POR VOZ
+                            </button>
+                        </div>
+
+                        <!-- Columna 3: Historial y Controles de Playback -->
+                        <div class="md:col-span-1 p-4 bg-gray-100 rounded-lg shadow-inner">
+                            <h3 class="text-xl font-bold text-gray-800 mb-4 uppercase">REGISTRO Y CONTROL</h3>
+                            
+                            <div class="space-y-2 mb-4">
+                                <button onclick="resetSimulation()" class="w-full bg-red-600 text-white font-semibold py-2 rounded-lg shadow-md hover:bg-red-700 transition duration-200 uppercase">
+                                    🔄 REINICIAR SIMULACIÓN
+                                </button>
+                                <button id="replayButton" onclick="replayActions()" class="w-full bg-blue-600 text-white font-semibold py-2 rounded-lg shadow-md hover:bg-blue-700 transition duration-200 uppercase ${simulationHistory.length === 0 ? 'opacity-50' : ''}" ${simulationHistory.length === 0 ? 'disabled' : ''}>
+                                    ▶️ REPETIR ACCIONES (${simulationHistory.length})
+                                </button>
+                            </div>
+
+                            <h4 class="font-bold text-gray-700 mb-2 uppercase">HISTORIAL DE INSTRUCCIONES:</h4>
+                            <div id="actionHistoryLog" class="max-h-40 overflow-y-auto border border-gray-300 bg-white p-2 rounded-md text-sm space-y-1">
+                                ${getHistoryLogHTML()}
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <p id="simulationStatus" class="text-center font-bold text-lg mt-4 text-gray-700">ESPERANDO LA PRIMERA ACCIÓN...</p>
+                    
+                    <div class="mt-4 pt-4 border-t border-gray-300 flex justify-around text-center">
+                        <div>
+                            <span class="block text-lg font-extrabold uppercase" style="color:${TEAM_COLORS.A.hex}">EQUIPO A (LOCAL)</span>
+                            <span class="text-sm text-gray-600">${TEAM_COLORS.A.name}</span>
+                        </div>
+                        <div>
+                            <span class="block text-lg font-extrabold uppercase" style="color:${TEAM_COLORS.B.hex}">EQUIPO B (VISITANTE)</span>
+                            <span class="text-sm text-gray-600">${TEAM_COLORS.B.name}</span>
+                        </div>
+                    </div>
+
+                    <button onclick="renderHome()" class="mt-8 w-full bg-gray-200 text-gray-800 font-semibold py-3 rounded-lg shadow-md hover:bg-gray-300 transition duration-200 uppercase">
+                        VOLVER A MÓDULOS
+                    </button>
+                </div>
+            `;
+            // Llama a la inicialización 3D después de que el DOM esté listo
+            initSimulator3D();
+        }
+
+        function setCameraView(view) {
+            setupCamera(view);
+        }
+
+        // --- Mantenimiento General (Designer y Cohesion) ---
+
+        function renderDesigner() {
+            currentView = 'designer';
+            moduleView.innerHTML = `
+                <div class="bg-white p-6 rounded-xl shadow-lg border border-primary-blue/20">
+                    <h2 class="text-2xl font-bold text-primary-blue mb-6 uppercase">🛠️ MÓDULO 1: DISEÑA TU REGLA 'C' (REGLA COOPERATIVA)</h2>
+                    
+                    <p class="mb-4 text-gray-600">PASO 1: DEFINE EL PROBLEMA DEL JUEGO (GLOBAL).</p>
+                    <div class="mb-6">
+                        <label for="tacticInput" class="block text-sm font-medium text-gray-700 uppercase">PRINCIPIO TÁCTICO / PROBLEMA A RESOLVER:</label>
+                        <input type="text" id="tacticInput" placeholder="Ej: Amplitud y Desmarque" class="mt-1 block w-full border-gray-300 rounded-md shadow-sm p-3 border focus:ring-primary-blue focus:border-primary-blue">
+                    </div>
+
+                    <p class="mb-4 text-gray-600">PASO 2: CREA LA REGLA QUE FUERCE LA COOPERACIÓN (COOPERATIVO).</p>
+                    <div class="mb-6">
+                        <label for="ruleInput" class="block text-sm font-medium text-gray-700 uppercase">REGLA 'C' COOPERATIVA (CONSIGNA QUE OBLIGA A LA AYUDA):</label>
+                        <textarea id="ruleInput" rows="3" placeholder="Ej: El gol sólo vale si todos los jugadores tocan el balón antes de finalizar." class="mt-1 block w-full border-gray-300 rounded-md shadow-sm p-3 border focus:ring-secondary-green focus:border-secondary-green"></textarea>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row justify-between space-y-3 sm:space-y-0 sm:space-x-3">
+                        <button onclick="saveTask()" class="flex-1 bg-secondary-green text-white font-extrabold py-3 rounded-lg shadow-md hover:bg-secondary-green/90 transition duration-200 uppercase">
+                            GUARDAR TAREA Y AÑADIR AL CICLO
+                        </button>
+                        <button onclick="renderHome()" class="flex-1 bg-gray-200 text-gray-800 font-extrabold py-3 rounded-lg shadow-md hover:bg-gray-300 transition duration-200 uppercase">
+                            VOLVER A MÓDULOS
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function saveTask() {
+            const tactic = document.getElementById('tacticInput').value.trim();
+            const rule = document.getElementById('ruleInput').value.trim();
+
+            if (tactic && rule) {
+                tasks.push({ tactic, rule });
+                document.getElementById('tacticInput').value = '';
+                document.getElementById('ruleInput').value = '';
+                console.log("¡Tarea Socio-Táctica guardada con éxito!"); 
+                renderHome();
+            } else {
+                console.error("POR FAVOR, COMPLETA AMBOS CAMPOS DE LA TAREA.");
+            }
+        }
+
+        function renderCohesionMeter() {
+            currentView = 'meter';
+            moduleView.innerHTML = `
+                <div class="bg-white p-6 rounded-xl shadow-lg border border-secondary-green/20">
+                    <h2 class="text-2xl font-bold text-secondary-green mb-6 uppercase">📊 MÓDULO 2: BARÓMETRO DE COHESIÓN (EVALUACIÓN DE AYUDA MUTUA)</h2>
+                    <p class="mb-6 text-gray-700">MUEVA EL DESLIZADOR PARA SIMULAR LA EVALUACIÓN EN VIVO DE LA **COMUNICACIÓN** Y LA **AYUDA MUTUA** DEL EQUIPO DURANTE LA TAREA.</p>
+
+                    <!-- Deslizador de Evaluación -->
+                    <div class="mb-8">
+                        <label for="cohesionLevel" class="block text-lg font-medium text-gray-700 mb-3 uppercase">NIVEL DE COMUNICACIÓN Y AYUDA MUTUA:</label>
+                        <input type="range" id="cohesionLevel" min="0" max="100" value="50" oninput="updateCohesionGauge(this.value)" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                        <p class="text-center text-xl font-bold mt-2"><span id="cohesionValue">50</span>/100</p>
+                    </div>
+
+                    <!-- Indicador Visual (Gauge) -->
+                    <div class="p-4 rounded-xl border-2 border-gray-300">
+                        <div class="h-8 bg-gray-200 rounded-full overflow-hidden">
+                            <div id="cohesionGauge" class="gauge-bar" style="width: 50%; background-color: #f59e0b;"></div>
+                        </div>
+                        <div class="flex justify-between mt-2 text-sm font-semibold uppercase">
+                            <span class="text-red-500">BAJA</span>
+                            <span class="text-accent-yellow">MEDIA</span>
+                            <span class="text-secondary-green">SÚPER-COHESIÓN</span>
+                        </div>
+                    </div>
+                    <p id="cohesionStatus" class="text-center text-2xl font-extrabold mt-6 text-accent-yellow">¡NIVEL MEDIO!</p>
+
+                    <button onclick="renderHome()" class="mt-8 w-full bg-gray-200 text-gray-800 font-extrabold py-3 rounded-lg shadow-md hover:bg-gray-300 transition duration-200 uppercase">
+                        VOLVER A MÓDULOS
+                    </button>
+                </div>
+            `;
+            updateCohesionGauge(50); 
+        }
+
+        function updateCohesionGauge(value) {
+            const gauge = document.getElementById('cohesionGauge');
+            const status = document.getElementById('cohesionStatus');
+            const valueDisplay = document.getElementById('cohesionValue');
+
+            let color = '';
+            let statusText = '';
+
+            if (value < 40) {
+                color = '#ef4444'; 
+                statusText = '¡COMUNICACIÓN BAJA! NECESITAMOS MÁS "ECOS".';
+            } else if (value < 75) {
+                color = '#f59e0b'; 
+                statusText = '¡NIVEL MEDIO! BUEN ESFUERZO, FALTA APOYO.';
+            } else {
+                color = '#10b981'; 
+                statusText = '¡SÚPER-COHESIÓN! LA AYUDA MUTUA FUE LA CLAVE.';
+            }
+
+            if (gauge && status && valueDisplay) {
+                gauge.style.width = `${value}%`;
+                gauge.style.backgroundColor = color;
+                status.textContent = statusText;
+                status.style.color = color;
+                valueDisplay.textContent = value;
+            }
+        }
+
+        // --- Exponer funciones al scope global ---
+        window.renderHome = renderHome;
+        window.renderDesigner = renderDesigner;
+        window.renderCohesionMeter = renderCohesionMeter;
+        window.renderTacticalSimulator = renderTacticalSimulator;
+        window.renderUniformDesigner = renderUniformDesigner;
+        window.saveTask = saveTask;
+        window.updateCohesionGauge = updateCohesionGauge;
+        window.startTacticalVoiceCommand = startTacticalVoiceCommand;
+        window.resetSimulation = resetSimulation; 
+        window.replayActions = replayActions; 
+        window.setCameraView = setCameraView;
+        window.updateTeamColor = updateTeamColor; 
+        window.applyUniforms = applyUniforms; 
+
+        // --- Inicialización y Resize Handler ---
+        window.onload = () => {
+            renderHome();
+            window.addEventListener('resize', () => {
+                if (currentView === 'simulator' && renderer) {
+                    const container = document.getElementById('simulator3DContainer');
+                    if (container) {
+                        renderer.setSize(container.clientWidth, container.clientHeight);
+                        // Reajustar la cámara según la vista actual y el nuevo tamaño
+                        setupCamera(currentCameraView);
+                    }
+                }
+            });
+        };
+    </script>
+
+</body>
+</html>
+
